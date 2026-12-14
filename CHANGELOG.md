@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/zauberhaus/lookup/compare/v1.1.4...v1.2.0) (2026-12-14)
+
+
+### Features
+
+* add nested containers ([8fbfa5e](https://github.com/zauberhaus/lookup/commit/8fbfa5ef96bd677444016e470b59a7f10977e5b8))
+
+
+### Bug Fixes
+
+* use improved release process ([178c23f](https://github.com/zauberhaus/lookup/commit/178c23f8ff0c1015c6da18bbde5561212dccef7a))
+
 ## [1.1.4](https://github.com/zauberhaus/lookup/compare/v1.1.3...v1.1.4) (2026-11-13)
 
 

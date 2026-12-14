@@ -6,11 +6,11 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tiendc/go-deepcopy v1.7.2 h1:Ut2yYR7W9tWjTQitganoIue4UGxZwCcJy3orjrrIj44=
 github.com/tiendc/go-deepcopy v1.7.2/go.mod h1:4bKjNC2r7boYOkD2IOuZpYjmlDdzjbpTRyCx+goBCJQ=
-github.com/zauberhaus/random v1.1.1 h1:8rrH6jUTq1IRrSLHaZRkbpQMSkr3KuElYzO5frxsikA=
-github.com/zauberhaus/random v1.1.1/go.mod h1:ov/UkUGUOmGAmm9Y9NucjwMBHDjB1ZxmtMk9zMEfXJg=
-github.com/zauberhaus/reflect_utils v1.0.1 h1:bDpFBvckdn9CZAVdPYEuIkBT++3faYk1ek5M+Z5npvA=
-github.com/zauberhaus/reflect_utils v1.0.1/go.mod h1:ELoqh+5MOwfHBPaQzxYOEbd5iJqTBsVqZubpTY4Beq8=
-github.com/zauberhaus/slice_utils v1.2.0 h1:/d5PAZkTROnN0Dt3k/5JlD9YI6GZnjcTKFxyDDwFQ6A=
-github.com/zauberhaus/slice_utils v1.2.0/go.mod h1:H7zyUEFwfV0tuppES8Yp4My6J23CoCCGctDzE5xTots=
+github.com/zauberhaus/random v1.1.2 h1:i7JzAwnjp45HMiGZgPAU8n8Ey0ZJuWj+UvSjtP3nZT0=
+github.com/zauberhaus/random v1.1.2/go.mod h1:z/rq9Dyg10934erMyNfJC8JP+gBBKR6ju3ioRoGzjBY=
+github.com/zauberhaus/reflect_utils v1.0.2 h1:mtecJRFkwlbELZOSm//sh4YlLqLVpyTPxP6CGA2lXwc=
+github.com/zauberhaus/reflect_utils v1.0.2/go.mod h1:pd6O3+5QGRLla0zq7NkooMGo3F5Dys0UqN9ppYADWKk=
+github.com/zauberhaus/slice_utils v1.2.1 h1:bMdAZpW5Ij6ieFkrSYBo1m9t9/+OHloCmqyHpqfWDbc=
+github.com/zauberhaus/slice_utils v1.2.1/go.mod h1:p6LB7btpLw+FvyxcGhevh+P8e/brQSPoeMSnaMzhGPU=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=

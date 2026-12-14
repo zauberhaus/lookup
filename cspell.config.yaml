@@ -12,6 +12,7 @@ words:
   - creasty
   - deepcopy
   - Enumer
+  - genproto
   - gitleaks
   - GOBIN
   - gocover
@@ -19,7 +20,6 @@ words:
   - gosec
   - gotest
   - gotestfmt
-  - genproto
   - gotesttools
   - GOTOOLCHAIN
   - govulncheck
@@ -33,5 +33,6 @@ words:
   - stretchr
   - strs
   - tiendc
+  - Unmarshal
   - Zauberhaus
   - zricethezav

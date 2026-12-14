@@ -11,6 +11,7 @@
 *   **Flexible Syntax**: Supports dot notation for fields and bracket notation for indexes/keys.
 *   **Nested Containers**: Chains indexes and keys through slices, arrays and maps of any depth, such as `Groups["admins"][0]` or `Matrix[1][2]`.
 *   **Flatten**: Get all values of a struct by path, so that `Set` can restore them.
+*   **Marshal/Unmarshal**: Convert a struct to a map of paths and values and back, with the `values` package.
 *   **Type Conversion**: Convert strings to Go types including complex structures.
 
 ## Installation
@@ -151,11 +152,75 @@ for path, value := range values {
 *   Nil pointers, slices, maps and interfaces in a struct are left out; empty
     slices and maps are kept as one entry.
 *   Nil elements of a slice, array or map are kept, so that a slice keeps its
-    length and a map its keys. A nil interface in a map is the exception:
-    `Set` removes a key set to `nil`.
+    length and a map its keys. A nil interface in a map is the one value that
+    doesn't round-trip: it is returned as an untyped `nil`, and `Set` removes
+    a map key set to `nil` instead of storing it. See
+    [Marshal and Unmarshal](#marshal-and-unmarshal).
 *   Map keys are quoted if they contain brackets or start with a quote.
 *   Fields whose names differ only in case are an error, as `Set` can't tell
     them apart.
+
+### Marshal and Unmarshal
+
+The `values` package wraps `Flatten` and `Set` to convert a struct to a map
+of paths and values and back.
+
+```go
+import "github.com/zauberhaus/lookup/pkg/values"
+
+type Config struct {
+	Server struct {
+		Host  string
+		Port  *int
+		Hosts []string
+	}
+	Timeout time.Duration
+	Secret  string `env:"--"`
+}
+
+m, err := values.Marshal(&cfg)
+// map[server.host:localhost server.hosts[0]:a server.hosts[1]:b server.port:8080 timeout:1s]
+
+var restored Config
+err = values.Unmarshal(m, &restored)
+```
+
+*   `Marshal` returns the same paths and values as `Flatten`, without the
+    fields tagged `env:"--"` and the values below them. A nil pointer gives
+    an empty map.
+*   `Unmarshal` calls `Set` for each entry, so strings are parsed into the
+    type of the field and hooks parse them into types `Parse` doesn't know:
+
+    ```go
+    err = values.Unmarshal(map[string]any{
+    	"server.port": "9090",
+    	"timeout":     "5s",
+    }, &cfg, hooks...)
+    ```
+
+*   `Unmarshal` fills in the struct it is given: fields not in the map keep
+    their values. It stops at the first error, and the entries set before it
+    stay set. Map order is random, so which ones those are can change from
+    run to run.
+
+> **Limitation**: a nil interface stored in a map doesn't round-trip.
+> `Marshal` returns it as an untyped `nil`, and `Set` treats `nil` as
+> "remove this key", so `Unmarshal` drops the key. Typed nils, like a nil
+> `*int` in a `map[string]*int`, are kept.
+>
+> ```go
+> cfg := Config{Meta: map[string]any{"a": 1, "b": nil}}
+>
+> m, _ := values.Marshal(&cfg)
+> // map[meta[a]:1 meta[b]:<nil>]
+>
+> var restored Config
+> _ = values.Unmarshal(m, &restored)
+> // restored.Meta: map[a:1], the key "b" is gone
+> ```
+>
+> If every entry of such a map is a nil interface, `Unmarshal` returns an
+> empty map instead of the original one with its keys.
 
 ### Path Syntax
 

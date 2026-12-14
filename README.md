@@ -9,12 +9,13 @@
 *   **Exists**: Check if a specific path is populated (not nil).
 *   **Create**: Traverse a path, initializing nil maps, slices, or pointers along the way.
 *   **Flexible Syntax**: Supports dot notation for fields and bracket notation for indexes/keys.
+*   **Nested Containers**: Chains indexes and keys through slices, arrays and maps of any depth, such as `Groups["admins"][0]` or `Matrix[1][2]`.
 *   **Type Conversion**: Convert strings to Go types including complex structures.
 
 ## Installation
 
 ```bash
-go get github.com/your-username/lookup
+go get github.com/zauberhaus/lookup
 ```
 
 > **Note**: This package depends on `github.com/zauberhaus/reflect_utils`.
@@ -64,9 +65,54 @@ user := &User{}
 // Sets the Name field
 _, err := lookup.Set(user, "Name", "Bob")
 
-// Automatically expands slices if index is reachable
+// Expands the slice up to the index
 _, err = lookup.Set(user, "Tags[0]", "guest")
+
+// An empty index appends to the slice
+_, err = lookup.Set(user, "Tags[]", "admin")
+
+// Setting a map key to nil removes it
+_, err = lookup.Set(user, `Meta["login_count"]`, nil)
 ```
+
+When a slice grows to reach an index, the new elements before it get their
+default values, except pointers, slices, maps and interfaces, which stay `nil`
+until a path goes through them.
+
+### Nested Containers
+
+Indexes and keys can be chained, and a path can continue into the fields of
+a struct stored in a slice, array or map.
+
+```go
+type Contact struct {
+	City string
+}
+
+type Team struct {
+	Groups   map[string][]string
+	Contacts map[string]Contact
+	Matrix   [][]int
+}
+
+team := &Team{}
+
+// Creates the map and the slice
+_, err := lookup.Set(team, `Groups["admins"][0]`, "alice")
+
+// A struct value in a map is copied, changed and stored back
+_, err = lookup.Set(team, `Contacts["work"].City`, "Berlin")
+
+// Grows both slices: Matrix is [[] [0 0 5]]
+_, err = lookup.Set(team, "Matrix[1][2]", 5)
+
+city, err := lookup.Get(team, `Contacts["work"].City`)
+// city: "Berlin"
+```
+
+`Get` and `Exists` never change the object: a missing map key or a nil
+pointer on the path isn't added. `Get` returns the default value for a
+missing value; `Exists` returns `false`.
 
 ### Create
 
@@ -84,9 +130,10 @@ _, err = lookup.Set(user, "Meta[\"login_count\"]", 1)
 
 ### Path Syntax
 
-*   **Struct Fields**: `Field.SubField` (e.g., `User.Address.City`)
-*   **Arrays/Slices**: `List[index]` (e.g., `Tags[0]`)
-*   **Maps**: `Map["key"]` (e.g., `Meta["version"]`) - supports double quotes, single quotes, or backticks.
+*   **Struct Fields**: `Field.SubField` (e.g., `User.Address.City`). Field names are case insensitive.
+*   **Arrays/Slices**: `List[index]` (e.g., `Tags[0]`). An empty index, `Tags[]`, is the position after the last element. Arrays can't grow, so setting an index past their end is an error.
+*   **Maps**: `Map["key"]` (e.g., `Meta["version"]`). Keys are case sensitive. Quotes are optional; double quotes, single quotes or backticks let a key contain dots or brackets (e.g., `Meta["a.b"]`, `Meta['x]y']`). Keys of other types are parsed into the map's key type (e.g., `Counts[7]` for a `map[int]string`).
+*   **Chains**: indexes and keys can follow each other (e.g., `Deep["a"][1]["b"].Name`).
 
 ### Type Conversion
 

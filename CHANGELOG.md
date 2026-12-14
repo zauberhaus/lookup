@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0](https://github.com/zauberhaus/lookup/compare/v1.2.0...v1.3.0) (2026-12-14)
+
+
+### Features
+
+* add flatten ([2a47f52](https://github.com/zauberhaus/lookup/commit/2a47f52e2e834c4daf9d2a76be87b93bd091342d))
+* add Marshal and Unmarshal ([50bf1cc](https://github.com/zauberhaus/lookup/commit/50bf1cc3291dcf530f2a643fccc57ae0001faeea))
+
 ## [1.2.0](https://github.com/zauberhaus/lookup/compare/v1.1.4...v1.2.0) (2026-12-14)
 
 

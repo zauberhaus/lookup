@@ -24,15 +24,6 @@ func (i MyEnumer) String() string {
 	return _MyEnumerName[_MyEnumerIndex[i]:_MyEnumerIndex[i+1]]
 }
 
-// An "invalid array index" compiler error signifies that the constant values have changed.
-// Re-run the stringer command to generate them again.
-func _MyEnumerNoOp() {
-	var x [1]struct{}
-	_ = x[Test1-(0)]
-	_ = x[Test2-(1)]
-	_ = x[Test3-(2)]
-}
-
 var _MyEnumerValues = []MyEnumer{Test1, Test2, Test3}
 
 var _MyEnumerNameToValueMap = map[string]MyEnumer{

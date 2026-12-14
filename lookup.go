@@ -9,16 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
 
 	utils "github.com/zauberhaus/reflect_utils"
 	"github.com/zauberhaus/slice_utils"
-)
-
-var (
-	array = regexp.MustCompile(`(.*)\[(.*)\]`)
 )
 
 type mode int
@@ -100,415 +95,500 @@ func process(v reflect.Value, mode mode, value any, hooks []ParserHook, path ...
 		return nil, nil
 	}
 
-	last := len(path) == 1
+	return walk(v, tokenize(path), mode, value, hooks)
+}
 
-	for v.Kind() == reflect.Pointer {
-		v = v.Elem()
-	}
+// token is a step of a path: the field of a struct or, with isKey, an index
+// of a slice or array or a key of a map.
+type token struct {
+	name  string
+	isKey bool
+}
 
-	if !utils.IsStruct(v) {
-		return nil, fmt.Errorf("field isn't a struct")
-	}
+// tokenize splits the parts of a path into its steps: "a[1][x]" is the
+// field a, the index 1 and the key x. Field names are case insensitive, keys
+// are not.
+func tokenize(parts []string) []token {
+	var tokens []token
 
-	fn := strings.ToLower(path[0])
-	fn = strings.Trim(fn, " \t\n\r")
+	for _, part := range parts {
+		part = strings.Trim(part, " \t\n\r")
 
-	key := any(nil)
+		name, keys, ok := brackets(part)
+		if !ok {
+			name, keys = part, nil
+		}
 
-	matches := array.FindStringSubmatch(fn)
-	if len(matches) == 3 {
-		fn = matches[1]
-		key = matches[2]
-
-	}
-
-	var f reflect.Value
-	t := v.Type()
-
-	found := false
-	var fi int
-	for i := 0; i < v.NumField(); i++ {
-		value := v.Field(i)
-		field := t.Field(i)
-		if strings.ToLower(field.Name) == fn {
-			if !field.IsExported() {
-				return nil, fmt.Errorf("field %v is not exported", fn)
-			}
-
-			f = value
-			fi = i
-			found = true
-			break
+		tokens = append(tokens, token{name: strings.ToLower(name)})
+		for _, k := range keys {
+			tokens = append(tokens, token{name: k, isKey: true})
 		}
 	}
 
-	if !found {
-		return nil, &NotFoundError{fn}
+	return tokens
+}
+
+// brackets splits "a[1][x]" into a and [1 x]. Brackets in quotes don't count.
+// It isn't ok if a bracket isn't closed or something follows the last one.
+func brackets(part string) (string, []string, bool) {
+	start := strings.IndexByte(part, '[')
+	if start < 0 {
+		return part, nil, true
 	}
 
-	t = f.Type()
+	name, rest := part[:start], part[start:]
 
-	var val any
+	var keys []string
 
-	var err error
+	for len(rest) > 0 {
+		if rest[0] != '[' {
+			return "", nil, false
+		}
 
-	field := v.Field(fi)
+		end, depth, quote := -1, 0, rune(0)
 
-	if mode == set && last && key == nil {
-		tp := v.Type().Field(fi)
-		f := reflect.ValueOf(value)
-
-		if field.CanSet() {
-			if (f == reflect.Value{}) {
-				t := field.Type()
-				f = reflect.Zero(t)
-				field.Set(f)
-				val = f.Interface()
-			} else {
-				if field.Type().Kind() != reflect.Interface {
-					if field.Type().Kind() == reflect.Pointer {
-						if f.Kind() != reflect.Pointer {
-							value = utils.CopyToHeap(value)
-							f = reflect.ValueOf(value)
-						}
-					} else {
-						if f.Kind() == reflect.Pointer {
-							if f.IsNil() {
-								return nil, fmt.Errorf("can't set a nil %v to a %v field", f.Type(), field.Type())
-							}
-
-							value = utils.FromPointer(value)
-							f = reflect.ValueOf(value)
-						}
-					}
+		for i, r := range rest {
+			switch {
+			case quote != 0:
+				if r == quote {
+					quote = 0
 				}
-
-				if field.Type().Kind() == reflect.Interface {
-					if f.Type().Implements(field.Type()) {
-						field.Set(f)
-						val = value
-					} else if txt, ok := hookInput(f, field.Type(), hooks); ok {
-						val, err = parseInterface(txt, field.Type(), hooks)
-						if err != nil {
-							return nil, err
-						}
-
-						field.Set(reflect.ValueOf(val))
-					} else {
-						return nil, fmt.Errorf("%v doesn't implement %v", f.Type(), field.Type())
-					}
-				} else if f.Kind() == reflect.String {
-					val, err = Parse(f.String(), field.Type(), hooks...)
-					if err != nil {
-						return nil, err
-					}
-
-					field.Set(reflect.ValueOf(val))
-				} else if f.Kind() == reflect.Pointer && f.Elem().Kind() == reflect.String {
-					val, err = Parse(f.Elem().String(), field.Type(), hooks...)
-					if err != nil {
-						return nil, err
-					}
-
-					field.Set(reflect.ValueOf(val))
-				} else {
-					if canConvert(f, field.Type()) {
-						f = f.Convert(field.Type())
-						value = f.Interface()
-					} else if field.Type() != f.Type() || (field.Type().Kind() == reflect.Interface && !f.Type().Implements(field.Type())) {
-						return nil, fmt.Errorf("invalid data type %v for %v field", f.Type(), field.Type())
-					}
-
-					field.Set(f)
-					val = value
-
+			case r == '"' || r == '\'' || r == '`':
+				quote = r
+			case r == '[':
+				depth++
+			case r == ']':
+				depth--
+				if depth == 0 {
+					end = i
 				}
 			}
-		} else {
-			return nil, fmt.Errorf("field isn't addressable: %v", tp.Name)
-		}
-	} else if utils.IsNil(f) && (!last || mode == create) {
-		if mode == exists {
-			return nil, nil
+
+			if end >= 0 {
+				break
+			}
 		}
 
-		val, err = utils.NewWithDefaultsOf(t)
+		if end < 0 {
+			return "", nil, false
+		}
+
+		keys = append(keys, rest[1:end])
+		rest = rest[end+1:]
+	}
+
+	return name, keys, true
+}
+
+// walk follows the steps in tokens from v and gets, sets or creates the value
+// at their end, or checks that it exists. v must be addressable to change it.
+func walk(v reflect.Value, tokens []token, mode mode, value any, hooks []ParserHook) (any, error) {
+	if len(tokens) == 0 {
+		return finish(v, mode, value, hooks)
+	}
+
+	// nothing exists below a nil value
+	if mode == exists && utils.IsNil(v) {
+		return nil, nil
+	}
+
+	v, ok, err := deref(v, mode)
+	if err != nil || !ok {
+		return nil, err
+	}
+
+	tk, rest := tokens[0], tokens[1:]
+
+	if !tk.isKey {
+		return walkField(v, tk.name, rest, mode, value, hooks)
+	}
+
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		index, err := parseIndex(tk.name, v.Len())
 		if err != nil {
 			return nil, err
 		}
 
-		f = reflect.ValueOf(val)
-
-		// get continues on the new value without adding it to the object
-		if mode != get {
-			field := v.Field(fi)
-
-			if field.CanSet() {
-				field.Set(f)
-			} else {
-				return nil, fmt.Errorf("field isn't addressable: %v", field)
-			}
+		if v.Kind() == reflect.Array {
+			return walkArray(v, index, rest, mode, value, hooks)
 		}
-	} else {
-		val = f.Interface()
+
+		return walkSlice(v, index, rest, mode, value, hooks)
+	case reflect.Map:
+		return walkMap(v, tk.name, rest, mode, value, hooks)
+	default:
+		return nil, ErrNotMap
 	}
+}
 
-	index := -1
-	if key != nil && (f.Kind() == reflect.Slice || f.Kind() == reflect.Array) {
-		if len(key.(string)) == 0 {
-			index = f.Len()
-			key = nil
-		} else {
-			if idx, err := strconv.Atoi(key.(string)); err == nil {
-				if idx < 0 {
-					return nil, fmt.Errorf("invalid index %v", idx)
-				}
-
-				index = idx
-				key = nil
-			}
-		}
-	}
-
-	if index >= 0 {
-		if f.Kind() == reflect.Array {
-			if f.Len() <= index && (mode == get || mode == exists) {
-				if mode == exists {
-					return nil, nil
-				}
-
-				val, f, err = newElem(f.Type().Elem())
-				if err != nil {
-					return nil, err
-				}
-			} else if f.Len() > index {
-				i := f.Index(index)
-				if mode == set && last {
-					val, _, err = setValue(i, i.Type(), value, hooks, func(field, f reflect.Value) {
-						field.Set(f)
-					})
-					if err != nil {
-						return nil, err
-					}
-				} else {
-					if i.CanInterface() {
-						val = i.Interface()
-					} else {
-						return nil, fmt.Errorf("field isn't accessible: %v", i)
-					}
-				}
-			} else {
-				return nil, errors.New("array isn't expandable")
-			}
-		} else if f.Kind() == reflect.Slice && f.Len() <= index && (mode == get || mode == exists) {
+// deref follows the pointers in v. A nil pointer gets a new value: get uses it
+// without adding it to the object, set and create add it and exists stops,
+// which isn't ok.
+func deref(v reflect.Value, mode mode) (reflect.Value, bool, error) {
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
 			if mode == exists {
-				return nil, nil
+				return v, false, nil
 			}
 
-			val, f, err = newElem(t.Elem())
+			val, err := utils.NewWithDefaultsOf(v.Type())
 			if err != nil {
-				return nil, err
-			}
-		} else if f.Kind() == reflect.Slice {
-			l := f.Len()
-			e := t.Elem()
-
-			for i := 0; i <= index; i++ {
-				if i >= l {
-					_, elem, err := newElem(e)
-					if err != nil {
-						return nil, err
-					}
-
-					f = reflect.Append(f, elem)
-				}
-
-				if i == index {
-					i := f.Index(index)
-
-					if mode == set && last {
-						val, _, err = setValue(i, i.Type(), value, hooks, func(field, f reflect.Value) {
-							field.Set(f)
-						})
-
-						if err != nil {
-							return nil, err
-						}
-					} else {
-						if i.CanInterface() {
-							val = i.Interface()
-						}
-					}
-				}
+				return v, false, err
 			}
 
-			field := v.Field(fi)
-			if field.CanSet() {
-				field.Set(f)
-			} else {
-				return nil, fmt.Errorf("field isn't addressable: %v", field)
-			}
+			n := reflect.ValueOf(val)
 
-			f = f.Index(index)
-			if f.CanInterface() {
-				val = f.Interface()
-			}
-
-		}
-	} else if key != nil {
-		if f.Kind() != reflect.Map {
-			return nil, ErrNotMap
-		}
-
-		// check if map is nil
-		if utils.IsNil(f) {
-			if mode == exists {
-				return nil, nil
-			}
-
-			val, err = utils.NewWithDefaultsOf(t)
-			if err != nil {
-				return nil, err
-			}
-
-			val = utils.CopyToHeap(val)
-			f = reflect.ValueOf(val).Elem()
-
-			// get looks up the key in the new map without adding it to the object
 			if mode != get {
-				field := v.Field(fi)
-
-				if field.CanSet() {
-					field.Set(f)
-				} else {
-					return nil, fmt.Errorf("field isn't addressable: %v", field)
+				if !v.CanSet() {
+					return v, false, fmt.Errorf("field isn't addressable: %v", v.Type())
 				}
+
+				v.Set(n)
 			}
+
+			v = n
 		}
 
-		if txt, ok := key.(string); ok {
-			key = strings.Trim(txt, "\"\\`'")
-		}
+		v = v.Elem()
+	}
 
-		// check if key must be parsed
-		e := f.Type().Key()
-		k := reflect.ValueOf(key)
+	return v, true, nil
+}
 
-		if e.Kind() != k.Kind() {
-			if e.Kind() != reflect.String && k.Kind() == reflect.String {
-				val, err := Parse(k.String(), e, hooks...)
-				if err != nil {
-					return nil, err
-				}
-
-				key = val
-				k = reflect.ValueOf(key)
+// finish handles the value at the end of the path.
+func finish(v reflect.Value, mode mode, value any, hooks []ParserHook) (any, error) {
+	switch mode {
+	case set:
+		return assign(v, value, hooks)
+	case create:
+		if utils.IsNil(v) {
+			val, err := utils.NewWithDefaultsOf(v.Type())
+			if err != nil {
+				return nil, err
 			}
-		}
 
-		i := f.MapIndex(k)
-
-		if mode == set && last {
-			if utils.IsNil(value) {
-				f.SetMapIndex(k, reflect.Value{})
-				val = nil
-				f = reflect.Value{}
-			} else {
-				e := f.Type().Elem()
-
-				val, f, err = setValue(f, e, value, hooks, func(field, value reflect.Value) {
-					field.SetMapIndex(k, value)
-				})
-
-				if err != nil {
-					return nil, err
-				}
+			if !v.CanSet() {
+				return nil, fmt.Errorf("field isn't addressable: %v", v.Type())
 			}
-		} else {
-			if i.IsValid() {
-				val = i.Interface()
-				f = i
-			} else {
-				if mode == exists {
-					return nil, nil
-				}
 
-				m := f
+			v.Set(reflect.ValueOf(val))
 
-				val, f, err = newElem(m.Type().Elem())
-				if err != nil {
-					return nil, err
-				}
-
-				if mode != get {
-					m.SetMapIndex(k, f)
-				}
-			}
+			return val, nil
 		}
 	}
 
-	if last {
+	if !v.CanInterface() {
+		return nil, fmt.Errorf("field isn't accessible: %v", v.Type())
+	}
+
+	return v.Interface(), nil
+}
+
+func walkField(v reflect.Value, name string, rest []token, mode mode, value any, hooks []ParserHook) (any, error) {
+	if v.Kind() != reflect.Struct {
+		return nil, errors.New("field isn't a struct")
+	}
+
+	t := v.Type()
+
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+
+		if strings.ToLower(field.Name) != name {
+			continue
+		}
+
+		if !field.IsExported() {
+			return nil, fmt.Errorf("field %v is not exported", name)
+		}
+
+		return walk(v.Field(i), rest, mode, value, hooks)
+	}
+
+	return nil, &NotFoundError{name}
+}
+
+// parseIndex parses the index of a slice or array of length l: an empty index
+// is the one after the last element.
+func parseIndex(key string, l int) (int, error) {
+	if key == "" {
+		return l, nil
+	}
+
+	idx, err := strconv.Atoi(key)
+	if err != nil {
+		return 0, ErrNotMap
+	}
+
+	if idx < 0 {
+		return 0, fmt.Errorf("invalid index %v", idx)
+	}
+
+	return idx, nil
+}
+
+func walkSlice(v reflect.Value, index int, rest []token, mode mode, value any, hooks []ParserHook) (any, error) {
+	if index >= v.Len() {
+		switch mode {
+		case exists:
+			return nil, nil
+		case get:
+			// get continues on a new element without adding it
+			_, elem, err := newElem(v.Type().Elem())
+			if err != nil {
+				return nil, err
+			}
+
+			return walk(elem, rest, mode, value, hooks)
+		}
+
+		s := v
+		for s.Len() <= index {
+			elem, err := gapElem(v.Type().Elem())
+			if err != nil {
+				return nil, err
+			}
+
+			s = reflect.Append(s, elem)
+		}
+
+		if !v.CanSet() {
+			return nil, fmt.Errorf("field isn't addressable: %v", v.Type())
+		}
+
+		v.Set(s)
+	}
+
+	return walk(v.Index(index), rest, mode, value, hooks)
+}
+
+// gapElem is an element added to a slice to reach an index. Pointers, slices,
+// maps and interfaces stay nil: a later step creates them if it needs them.
+func gapElem(e reflect.Type) (reflect.Value, error) {
+	switch e.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+		return reflect.Zero(e), nil
+	default:
+		_, elem, err := newElem(e)
+		return elem, err
+	}
+}
+
+func walkArray(v reflect.Value, index int, rest []token, mode mode, value any, hooks []ParserHook) (any, error) {
+	if index >= v.Len() {
+		switch mode {
+		case exists:
+			return nil, nil
+		case get:
+			_, elem, err := newElem(v.Type().Elem())
+			if err != nil {
+				return nil, err
+			}
+
+			return walk(elem, rest, mode, value, hooks)
+		default:
+			return nil, errors.New("array isn't expandable")
+		}
+	}
+
+	return walk(v.Index(index), rest, mode, value, hooks)
+}
+
+func walkMap(v reflect.Value, key string, rest []token, mode mode, value any, hooks []ParserHook) (any, error) {
+	if v.IsNil() {
+		switch mode {
+		case exists:
+			return nil, nil
+		case get:
+			// get looks up the key in a new map without adding it
+			v = reflect.MakeMap(v.Type())
+		default:
+			if !v.CanSet() {
+				return nil, fmt.Errorf("field isn't addressable: %v", v.Type())
+			}
+
+			v.Set(reflect.MakeMap(v.Type()))
+		}
+	}
+
+	k, err := mapKey(v.Type().Key(), key, hooks)
+	if err != nil {
+		return nil, err
+	}
+
+	e := v.Type().Elem()
+
+	if len(rest) == 0 && mode == set {
+		// nil removes the key, a typed nil is a value
+		if value == nil {
+			v.SetMapIndex(k, reflect.Value{})
+			return nil, nil
+		}
+
+		tmp := reflect.New(e).Elem()
+
+		val, err := assign(tmp, value, hooks)
+		if err != nil {
+			return nil, err
+		}
+
+		v.SetMapIndex(k, tmp)
+
 		return val, nil
 	}
 
-	rest := path[1:]
-	return process(f, mode, value, hooks, rest...)
+	elem := v.MapIndex(k)
+	if !elem.IsValid() {
+		if mode == exists {
+			return nil, nil
+		}
+
+		_, elem, err = newElem(e)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// a value in a map isn't addressable: change a copy and put it back
+	tmp := reflect.New(e).Elem()
+	tmp.Set(elem)
+
+	val, err := walk(tmp, rest, mode, value, hooks)
+	if err != nil {
+		return nil, err
+	}
+
+	if mode == set || mode == create {
+		v.SetMapIndex(k, tmp)
+	}
+
+	return val, nil
 }
 
-func setValue(field reflect.Value, e reflect.Type, value any, hooks []ParserHook, set func(field reflect.Value, value reflect.Value)) (result any, v reflect.Value, err error) {
+// mapKey parses key, without quotes, into the key type t of a map.
+func mapKey(t reflect.Type, key string, hooks []ParserHook) (reflect.Value, error) {
+	key = strings.Trim(key, "\"\\`'")
+	k := reflect.ValueOf(key)
+
+	switch {
+	case t.Kind() == reflect.String:
+		return k.Convert(t), nil
+	case t.Kind() == reflect.Interface && k.Type().Implements(t):
+		return k, nil
+	}
+
+	val, err := Parse(key, t, hooks...)
+	if err != nil {
+		return reflect.Value{}, err
+	}
+
+	k = reflect.ValueOf(val)
+
+	if !k.IsValid() || !k.Type().AssignableTo(t) {
+		if !k.IsValid() || !k.CanConvert(t) {
+			return reflect.Value{}, fmt.Errorf("invalid key %q for %v", key, t)
+		}
+
+		k = k.Convert(t)
+	}
+
+	return k, nil
+}
+
+// assign sets field to value. A string is parsed into the type of the field,
+// a value is put on the heap for a pointer field and a pointer is followed for
+// a value field. Numbers are converted.
+func assign(field reflect.Value, value any, hooks []ParserHook) (val any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if e, ok := r.(error); ok {
 				err = e
+			} else {
+				err = fmt.Errorf("%v", r)
 			}
 		}
 	}()
 
+	if !field.CanSet() {
+		return nil, fmt.Errorf("field isn't addressable: %v", field.Type())
+	}
+
+	t := field.Type()
 	f := reflect.ValueOf(value)
 
-	// a map isn't set itself, the value is added to it
-	if field.Kind() != reflect.Map && !field.CanSet() {
-		return nil, f, fmt.Errorf("field isn't addressable: %v", field.Type())
+	if !f.IsValid() {
+		z := reflect.Zero(t)
+		field.Set(z)
+
+		return z.Interface(), nil
 	}
 
-	if e.Kind() == reflect.Interface {
-		if f.Type().Implements(e) {
-			set(field, f)
-			return value, f, nil
-		} else if txt, ok := hookInput(f, e, hooks); ok {
-			val, err := parseInterface(txt, e, hooks)
+	if t.Kind() == reflect.Interface {
+		if f.Type().Implements(t) {
+			field.Set(f)
+			return value, nil
+		}
+
+		if txt, ok := hookInput(f, t, hooks); ok {
+			val, err := parseInterface(txt, t, hooks)
 			if err != nil {
-				return nil, f, err
+				return nil, err
 			}
 
-			f := reflect.ValueOf(val)
-			set(field, f)
-			return val, f, nil
-		} else {
-			return nil, f, fmt.Errorf("%v doesn't implement %v", f.Type(), e)
-		}
-	} else if f.Kind() == reflect.String {
-		val, err := Parse(f.String(), e, hooks...)
-		if err != nil {
-			return nil, f, err
+			field.Set(reflect.ValueOf(val))
+
+			return val, nil
 		}
 
-		f := reflect.ValueOf(val)
-		set(field, f)
-		return val, f, nil
-	} else {
-		if f.Type() != e {
-			if !canConvert(f, e) {
-				return nil, f, fmt.Errorf("invalid data type %v for %v field", f.Type(), e)
-			}
-
-			f = f.Convert(e)
-			value = f.Interface()
-		}
-
-		set(field, f)
-		return value, f, nil
+		return nil, fmt.Errorf("%v doesn't implement %v", f.Type(), t)
 	}
+
+	if t.Kind() == reflect.Pointer {
+		if f.Kind() != reflect.Pointer {
+			value = utils.CopyToHeap(value)
+			f = reflect.ValueOf(value)
+		}
+	} else if f.Kind() == reflect.Pointer {
+		if f.IsNil() {
+			return nil, fmt.Errorf("can't set a nil %v to a %v field", f.Type(), t)
+		}
+
+		value = utils.FromPointer(value)
+		f = reflect.ValueOf(value)
+	}
+
+	var txt *string
+
+	if f.Kind() == reflect.String {
+		s := f.String()
+		txt = &s
+	} else if f.Kind() == reflect.Pointer && !f.IsNil() && f.Elem().Kind() == reflect.String {
+		s := f.Elem().String()
+		txt = &s
+	}
+
+	if txt != nil {
+		val, err := Parse(*txt, t, hooks...)
+		if err != nil {
+			return nil, err
+		}
+
+		field.Set(reflect.ValueOf(val))
+
+		return val, nil
+	}
+
+	if canConvert(f, t) {
+		f = f.Convert(t)
+		value = f.Interface()
+	} else if f.Type() != t {
+		return nil, fmt.Errorf("invalid data type %v for %v field", f.Type(), t)
+	}
+
+	field.Set(f)
+
+	return value, nil
 }
 
 // newElem returns the default of an element of type e, which isn't added to

@@ -18,7 +18,7 @@ else
 fi
 # shellcheck disable=SC2046 # the package list must expand into arguments
 go test -race -json -coverprofile=coverage.txt -covermode atomic -v \
-  $(go list ./... | grep -Ev '/(examples|mock)(/|$)' || true) 2>&1 | tee "$log" | $fmt
+  $(go list ./... | grep -Ev '/(examples|mock|node_modules)(/|$)' || true) 2>&1 | tee "$log" | $fmt
 echo "test log: $log"
 
 # generated mock files do not count towards the coverage

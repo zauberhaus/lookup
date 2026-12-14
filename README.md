@@ -10,6 +10,7 @@
 *   **Create**: Traverse a path, initializing nil maps, slices, or pointers along the way.
 *   **Flexible Syntax**: Supports dot notation for fields and bracket notation for indexes/keys.
 *   **Nested Containers**: Chains indexes and keys through slices, arrays and maps of any depth, such as `Groups["admins"][0]` or `Matrix[1][2]`.
+*   **Flatten**: Get all values of a struct by path, so that `Set` can restore them.
 *   **Type Conversion**: Convert strings to Go types including complex structures.
 
 ## Installation
@@ -128,11 +129,39 @@ _, err := lookup.Create(user, "Address")
 _, err = lookup.Set(user, "Meta[\"login_count\"]", 1)
 ```
 
+### Flatten
+
+`Flatten` is the inverse of `Set`: it returns every value of a struct by
+path, and setting them on a new value in any order restores the struct.
+
+```go
+values, err := lookup.Flatten(team)
+// map[contacts[work].city:Berlin groups[admins][0]:alice matrix[0]:[] matrix[1][0]:0 ...]
+
+restored := &Team{}
+for path, value := range values {
+	_, err = lookup.Set(restored, path, value)
+}
+```
+
+*   Field names are lower case. `SkipField` leaves out fields, such as
+    fields with a certain tag.
+*   Text unmarshalers, like `time.Time` or `net.IP`, and the values of
+    interfaces are set as a whole.
+*   Nil pointers, slices, maps and interfaces in a struct are left out; empty
+    slices and maps are kept as one entry.
+*   Nil elements of a slice, array or map are kept, so that a slice keeps its
+    length and a map its keys. A nil interface in a map is the exception:
+    `Set` removes a key set to `nil`.
+*   Map keys are quoted if they contain brackets or start with a quote.
+*   Fields whose names differ only in case are an error, as `Set` can't tell
+    them apart.
+
 ### Path Syntax
 
 *   **Struct Fields**: `Field.SubField` (e.g., `User.Address.City`). Field names are case insensitive.
 *   **Arrays/Slices**: `List[index]` (e.g., `Tags[0]`). An empty index, `Tags[]`, is the position after the last element. Arrays can't grow, so setting an index past their end is an error.
-*   **Maps**: `Map["key"]` (e.g., `Meta["version"]`). Keys are case sensitive. Quotes are optional; double quotes, single quotes or backticks let a key contain dots or brackets (e.g., `Meta["a.b"]`, `Meta['x]y']`). Keys of other types are parsed into the map's key type (e.g., `Counts[7]` for a `map[int]string`).
+*   **Maps**: `Map["key"]` (e.g., `Meta["version"]`). Keys are case sensitive. Quotes are optional; double quotes, single quotes or backticks let a key contain brackets (e.g., `Meta['x]y']`). A quote only starts at the beginning of a key and ends with the same character, so keys can contain other quotes (e.g., `Meta[it's]`, `Meta['say "hi"']`). Dots in keys need no quotes (e.g., `Meta[a.b]`). Keys of other types are parsed into the map's key type (e.g., `Counts[7]` for a `map[int]string`).
 *   **Chains**: indexes and keys can follow each other (e.g., `Deep["a"][1]["b"].Name`).
 
 ### Type Conversion

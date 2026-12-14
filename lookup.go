@@ -128,7 +128,8 @@ func tokenize(parts []string) []token {
 	return tokens
 }
 
-// brackets splits "a[1][x]" into a and [1 x]. Brackets in quotes don't count.
+// brackets splits "a[1][x]" into a and [1 x]. Brackets in quotes don't count;
+// a quote only starts at the beginning of a key.
 // It isn't ok if a bracket isn't closed or something follows the last one.
 func brackets(part string) (string, []string, bool) {
 	start := strings.IndexByte(part, '[')
@@ -146,6 +147,7 @@ func brackets(part string) (string, []string, bool) {
 		}
 
 		end, depth, quote := -1, 0, rune(0)
+		prev := rune(0)
 
 		for i, r := range rest {
 			switch {
@@ -153,7 +155,7 @@ func brackets(part string) (string, []string, bool) {
 				if r == quote {
 					quote = 0
 				}
-			case r == '"' || r == '\'' || r == '`':
+			case isQuote(r) && prev == '[':
 				quote = r
 			case r == '[':
 				depth++
@@ -167,6 +169,8 @@ func brackets(part string) (string, []string, bool) {
 			if end >= 0 {
 				break
 			}
+
+			prev = r
 		}
 
 		if end < 0 {
@@ -468,7 +472,7 @@ func walkMap(v reflect.Value, key string, rest []token, mode mode, value any, ho
 
 // mapKey parses key, without quotes, into the key type t of a map.
 func mapKey(t reflect.Type, key string, hooks []ParserHook) (reflect.Value, error) {
-	key = strings.Trim(key, "\"\\`'")
+	key = unquote(key)
 	k := reflect.ValueOf(key)
 
 	switch {
@@ -621,29 +625,58 @@ func canConvert(f reflect.Value, t reflect.Type) bool {
 	return f.CanConvert(t)
 }
 
+// split splits a path at the dots that aren't in brackets or quotes. A quote
+// only starts at the beginning of a part or of a key in brackets and ends
+// with the same quote character, so a key can contain other quotes.
 func split(path string) []string {
-	quoted := false
-	braces := false
+	var parts []string
 
-	parts := strings.FieldsFunc(path, func(r rune) bool {
-		if r == '"' || r == '\'' || r == '`' {
-			quoted = !quoted
+	start, depth, quote := 0, 0, rune(0)
+	prev := rune(0)
+
+	for i, r := range path {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case isQuote(r) && (i == start || prev == '['):
+			quote = r
+		case r == '[':
+			depth++
+		case r == ']':
+			if depth > 0 {
+				depth--
+			}
+		case r == '.' && depth == 0:
+			if i > start {
+				parts = append(parts, path[start:i])
+			}
+
+			start = i + 1
 		}
 
-		if r == '[' {
-			braces = true
-		}
+		prev = r
+	}
 
-		if r == ']' {
-			braces = false
-		}
+	if start < len(path) {
+		parts = append(parts, path[start:])
+	}
 
-		return !braces && !quoted && r == '.'
-	})
-
-	parts = slice_utils.Convert(parts, func(val string) string {
+	return slice_utils.Convert(parts, func(val string) string {
 		return strings.Trim(val, "\"'` \t\n\r")
 	})
+}
 
-	return parts
+func isQuote(r rune) bool {
+	return r == '"' || r == '\'' || r == '`'
+}
+
+// unquote removes the quotes around key, if it has them.
+func unquote(key string) string {
+	if len(key) >= 2 && isQuote(rune(key[0])) && key[len(key)-1] == key[0] {
+		return key[1 : len(key)-1]
+	}
+
+	return key
 }

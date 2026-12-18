@@ -473,21 +473,26 @@ func Parse(txt string, t reflect.Type, hooks ...ParserHook) (any, error) {
 		vt := t.Elem()
 
 		for _, p := range parts {
-			kv := strings.Split(p, "=")
-			if len(kv) == 2 {
-
-				k, err := parseElem(kv[0], kt, hooks)
-				if err != nil {
-					return nil, err
-				}
-
-				v, err := parseElem(kv[1], vt, hooks)
-				if err != nil {
-					return nil, err
-				}
-
-				s.SetMapIndex(k, v)
+			if strings.TrimSpace(p) == "" {
+				continue
 			}
+
+			kv := strings.Split(p, "=")
+			if len(kv) != 2 {
+				return nil, fmt.Errorf("invalid map entry %q, expected key=value", p)
+			}
+
+			k, err := parseElem(kv[0], kt, hooks)
+			if err != nil {
+				return nil, err
+			}
+
+			v, err := parseElem(kv[1], vt, hooks)
+			if err != nil {
+				return nil, err
+			}
+
+			s.SetMapIndex(k, v)
 		}
 
 		return convert(s.Interface(), t, isPointer)

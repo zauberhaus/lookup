@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/zauberhaus/lookup/compare/v1.3.0...v1.3.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* invalid map handling ([aa5b398](https://github.com/zauberhaus/lookup/commit/aa5b3986e594350ce9e1160392c407c83cfcd64b))
+
 ## [1.3.0](https://github.com/zauberhaus/lookup/compare/v1.2.0...v1.3.0) (2026-12-14)
 
 

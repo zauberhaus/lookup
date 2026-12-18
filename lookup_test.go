@@ -21,7 +21,6 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tiendc/go-deepcopy"
 	"github.com/zauberhaus/lookup"
 	"github.com/zauberhaus/random/pkg/stringer"
 	utils "github.com/zauberhaus/reflect_utils"
@@ -65,25 +64,10 @@ func (e *yamlUnmarshaler) UnmarshalYAML(v *yaml.Node) error {
 }
 
 func cpy(val any) (any, error) {
-	f := reflect.ValueOf(val)
-
-	isPointer := f.Kind() == reflect.Pointer
-	if isPointer {
-		f = f.Elem()
-	}
-
-	result := reflect.New(f.Type()).Interface()
-
-	err := deepcopy.Copy(result, val)
-	if err != nil {
-		return nil, err
-	}
-
-	if isPointer {
-		return utils.CopyToHeap(result), nil
-	}
-
-	return result, nil
+	// DeepCopy copies a pointer together with the value it points to;
+	// CopyToHeap keeps pointers and moves any other copy to the heap,
+	// so the result is always a pointer to a settable copy
+	return utils.CopyToHeap(lookup.DeepCopy(val).Interface()), nil
 }
 
 func Test_Copy(t *testing.T) {
@@ -360,13 +344,13 @@ func Test_Get_Sub(t *testing.T) {
 			"not a map",
 			&obj[*sub]{},
 			"value.slice[a]",
-			lookup.ErrNotMap,
+			lookup.ErrInvalidIndex,
 		},
 		{
 			"not a map or slice",
 			&obj[*sub]{},
 			"value.text[1]",
-			lookup.ErrNotMap,
+			lookup.ErrNotIndexable,
 		},
 		{
 			"not found",
@@ -1721,29 +1705,14 @@ func TestHas(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("path is just a dot", func(t *testing.T) {
-		has, err := lookup.Exists(sample, ".")
-		assert.False(t, has)
-		assert.NoError(t, err)
-	})
-
-	t.Run("path with multiple dots", func(t *testing.T) {
-		has, err := lookup.Exists(sample, "Nested..Data")
-		assert.True(t, has)
-		assert.NoError(t, err)
-	})
-
-	t.Run("path with trailing dot", func(t *testing.T) {
-		has, err := lookup.Exists(sample, "Nested.")
-		assert.True(t, has)
-		assert.NoError(t, err)
-	})
-
-	t.Run("path with leading dot", func(t *testing.T) {
-		has, err := lookup.Exists(sample, ".Nested")
-		assert.True(t, has)
-		assert.NoError(t, err)
-	})
+	for _, path := range []string{".", "Nested..Data", "Nested.", ".Nested"} {
+		t.Run("missing field name in "+path, func(t *testing.T) {
+			has, err := lookup.Exists(sample, path)
+			assert.False(t, has)
+			assert.ErrorIs(t, err, lookup.ErrInvalidPath)
+			assert.ErrorContains(t, err, "missing field name")
+		})
+	}
 
 	t.Run("has on nil map returns false", func(t *testing.T) {
 		s := &sampleStruct{}
@@ -1850,16 +1819,16 @@ func TestNegativeIndexIsAnError(t *testing.T) {
 			obj := lookupObj{Ints: []int{1, 2}}
 
 			_, err := lookup.Get(&obj, path)
-			assert.ErrorContains(t, err, "invalid index -1")
+			assert.ErrorContains(t, err, `invalid index "-1"`)
 
 			_, err = lookup.Exists(&obj, path)
-			assert.ErrorContains(t, err, "invalid index -1")
+			assert.ErrorContains(t, err, `invalid index "-1"`)
 
 			_, err = lookup.Set(&obj, path, 5)
-			assert.ErrorContains(t, err, "invalid index -1")
+			assert.ErrorContains(t, err, `invalid index "-1"`)
 
 			_, err = lookup.Create(&obj, path)
-			assert.ErrorContains(t, err, "invalid index -1")
+			assert.ErrorContains(t, err, `invalid index "-1"`)
 
 			assert.Equal(t, []int{1, 2}, obj.Ints)
 		})
@@ -1942,7 +1911,8 @@ func TestMapKeyParseError(t *testing.T) {
 
 func TestNonNumericSliceIndexIsAnError(t *testing.T) {
 	_, err := lookup.Set(&lookupObj{}, "ints[x]", 5)
-	assert.ErrorIs(t, err, lookup.ErrNotMap)
+	assert.ErrorIs(t, err, lookup.ErrInvalidIndex)
+	assert.EqualError(t, err, `invalid index "x"`)
 }
 
 func TestPathThroughAValueThatIsNoStruct(t *testing.T) {

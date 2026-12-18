@@ -6,6 +6,10 @@ ignorePaths:
   - .gitignore
   - cspell.config.yaml
 words:
+  - arrayarray
+  - arrayslice
+  - badarray
+  - badmap
   - boumenot
   - covermode
   - coverprofile
@@ -24,15 +28,35 @@ words:
   - GOTOOLCHAIN
   - govulncheck
   - intmap
+  - intmapmap
+  - intptrmap
+  - intptrs
   - irongut
+  - leafptrs
+  - mapmap
+  - mapptr
+  - mapslice
   - marocchino
   - modcache
+  - nolint
   - opencontainers
+  - ptrs
+  - scbase
+  - scdeep
+  - scembedded
+  - schidden
   - securego
   - shopspring
+  - slicearray
+  - slicemap
+  - sliceptr
   - stretchr
   - strs
+  - structarray
+  - structmap
+  - structptrmap
   - tiendc
   - Unmarshal
+  - unmarshals
   - Zauberhaus
   - zricethezav

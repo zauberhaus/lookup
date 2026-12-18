@@ -456,14 +456,8 @@ func TestParse(t *testing.T) {
 			expectedVal: map[string]string{"a": "1", "b": ""},
 		},
 		{
-			name:        "malformed map",
-			txt:         "a,b=5",
-			typ:         reflect.TypeFor[map[string]string](),
-			expectedVal: map[string]string{"b": "5"},
-		},
-		{
-			name:        "malformed map 2",
-			txt:         "5",
+			name:        "empty map",
+			txt:         "",
 			typ:         reflect.TypeFor[map[string]string](),
 			expectedVal: map[string]string{},
 		},
@@ -577,6 +571,24 @@ func TestParse_Errors(t *testing.T) {
 			txt:       "some value",
 			typ:       reflect.TypeFor[uintptr](),
 			expectErr: "unsupported data type",
+		},
+		{
+			name:      "malformed map entry",
+			txt:       "a,b=5",
+			typ:       reflect.TypeFor[map[string]string](),
+			expectErr: `invalid map entry "a", expected key=value`,
+		},
+		{
+			name:      "map entry without value",
+			txt:       "Peter,Paul,Mary",
+			typ:       reflect.TypeFor[map[string]string](),
+			expectErr: `invalid map entry "Peter", expected key=value`,
+		},
+		{
+			name:      "map entry with two values",
+			txt:       "a=b=c",
+			typ:       reflect.TypeFor[map[string]string](),
+			expectErr: `invalid map entry "a=b=c", expected key=value`,
 		},
 		{
 			name:      "int8 overflow",

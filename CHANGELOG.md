@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/zauberhaus/lookup/compare/v1.3.1...v1.4.0) (2026-12-19)
+
+
+### Features
+
+* add DeepCopy and improved tests ([82b14d4](https://github.com/zauberhaus/lookup/commit/82b14d46b02f9f98bb44d4ebdcbfc2955d495498))
+
 ## [1.3.1](https://github.com/zauberhaus/lookup/compare/v1.3.0...v1.3.1) (2026-12-18)
 
 

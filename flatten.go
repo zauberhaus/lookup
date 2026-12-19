@@ -7,6 +7,7 @@ package lookup
 
 import (
 	"encoding"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -50,7 +51,7 @@ func Flatten(obj any, opts ...FlattenOption) (map[string]any, error) {
 	}
 
 	if t == nil || t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("flatten supports only structs")
+		return nil, errors.New("flatten supports only structs")
 	}
 
 	f := flattener{values: map[string]any{}}

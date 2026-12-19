@@ -3,8 +3,6 @@
 // Zauberhaus licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
-// cspell:ignore arrayarray arrayslice intmapmap intptrmap intptrs leafptrs mapmap mapptr mapslice Ptrs slicearray slicemap sliceptr structarray structmap structptrmap
-
 package lookup_test
 
 import (
@@ -352,17 +350,17 @@ func TestSet_NestedErrors(t *testing.T) {
 		"unclosed bracket": {
 			path:     "mapmap[a",
 			value:    1,
-			expected: "field not found: mapmap[a",
+			expected: `invalid path "mapmap[a": malformed brackets in "mapmap[a"`,
 		},
 		"text after bracket": {
 			path:     "mapmap[a]x",
 			value:    1,
-			expected: "field not found: mapmap[a]x",
+			expected: `invalid path "mapmap[a]x": malformed brackets in "mapmap[a]x"`,
 		},
 		"index into a value": {
 			path:     "matrix[0][0][0]",
 			value:    1,
-			expected: "field is not a map",
+			expected: "field is not a slice, array or map",
 		},
 		"array isn't expandable": {
 			path:     "structarray[2].name",
@@ -372,7 +370,7 @@ func TestSet_NestedErrors(t *testing.T) {
 		"invalid nested index": {
 			path:     "matrix[0][-1]",
 			value:    1,
-			expected: "invalid index -1",
+			expected: `invalid index "-1"`,
 		},
 		"invalid nested key": {
 			path:     "intmapmap[1][x]",

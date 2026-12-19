@@ -51,7 +51,7 @@ jobs:
     - name: Run Tests
       if: steps.changes.outputs.go == 'true'
       run: |
-        ./tests.sh
+        ./tests.sh --quiet
 
     - name: Convert go coverage to cobertura format
       if: steps.changes.outputs.go == 'true'

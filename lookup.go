@@ -9,12 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
 	utils "github.com/zauberhaus/reflect_utils"
 	"github.com/zauberhaus/slice_utils"
 )
+
+// MaxIndex is the largest index of a slice or array in a path. A slice grows
+// to reach an index, so the limit keeps a path from allocating any amount of
+// memory.
+const MaxIndex = 10_000_000
 
 type mode int
 
@@ -25,16 +31,17 @@ const (
 	create
 )
 
+// Exists reports whether the value at path exists and isn't nil. It stops at
+// the first nil value, index beyond the end or missing key and changes
+// nothing. obj is a struct or a pointer to one.
 func Exists(obj any, path string) (bool, error) {
-	parts := split(path)
-
 	v := reflect.ValueOf(obj)
 
 	if !utils.IsStruct(v) {
-		return false, fmt.Errorf("exists supports only structs")
+		return false, errors.New("exists supports only structs")
 	}
 
-	result, err := process(v, exists, nil, nil, parts...)
+	result, err := process(v, exists, nil, nil, path)
 	if err != nil {
 		return false, err
 	}
@@ -42,60 +49,66 @@ func Exists(obj any, path string) (bool, error) {
 	return !utils.IsNil(result), nil
 }
 
+// Get returns the value at path. A nil pointer, an index beyond the end or a
+// missing key on the way gives the default value, without adding it to obj.
+// obj is a struct or a pointer to one.
 func Get(obj any, path string) (any, error) {
-	parts := split(path)
-
 	v := reflect.ValueOf(obj)
 
 	if !utils.IsStruct(v) {
-		return nil, fmt.Errorf("get supports only structs")
+		return nil, errors.New("get supports only structs")
 	}
 
-	return process(v, get, nil, nil, parts...)
+	return process(v, get, nil, nil, path)
 }
 
+// Create returns the value at path and creates the nil pointers, slices,
+// maps and elements on the way, with their defaults. A nil pointer at the end
+// of path is created as well. obj is a pointer to a struct.
 func Create(obj any, path string) (any, error) {
-	parts := split(path)
-
 	v := reflect.ValueOf(obj)
 
 	if !utils.IsStruct(v) {
-		return nil, fmt.Errorf("create supports only structs")
+		return nil, errors.New("create supports only structs")
 	}
 
 	if !utils.IsPointer(v) {
-		return nil, fmt.Errorf("create supports only struct pointers")
+		return nil, errors.New("create supports only struct pointers")
 	}
 
-	return process(v, create, nil, nil, parts...)
+	return process(v, create, nil, nil, path)
 }
 
-// Set sets the field at path to value. A string is parsed into the type of
+// Set sets the field at path to value and returns the value set, creating
+// what's missing on the way like Create. A string is parsed into the type of
 // the field; hooks parse it into types Parse doesn't know, such as an
-// interface type.
+// interface type. Setting a map entry to nil removes it. obj is a pointer to
+// a struct.
 func Set(obj any, path string, value any, hooks ...ParserHook) (any, error) {
-
-	parts := split(path)
-
 	v := reflect.ValueOf(obj)
 
 	if !utils.IsStruct(v) {
-		return nil, fmt.Errorf("set supports only structs")
+		return nil, errors.New("set supports only structs")
 	}
 
 	if !utils.IsPointer(v) {
-		return nil, fmt.Errorf("set supports only struct pointers")
+		return nil, errors.New("set supports only struct pointers")
 	}
 
-	return process(v, set, value, hooks, parts...)
+	return process(v, set, value, hooks, path)
 }
 
-func process(v reflect.Value, mode mode, value any, hooks []ParserHook, path ...string) (any, error) {
-	if len(path) == 0 {
+func process(v reflect.Value, mode mode, value any, hooks []ParserHook, path string) (any, error) {
+	if path == "" {
 		return nil, nil
 	}
 
-	return walk(v, tokenize(path), mode, value, hooks)
+	tokens, err := tokenize(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return walk(v, tokens, mode, value, hooks)
 }
 
 // token is a step of a path: the field of a struct or, with isKey, an index
@@ -105,18 +118,23 @@ type token struct {
 	isKey bool
 }
 
-// tokenize splits the parts of a path into its steps: "a[1][x]" is the
-// field a, the index 1 and the key x. Field names are case insensitive, keys
-// are not.
-func tokenize(parts []string) []token {
+// tokenize splits a path into its steps: "a.b[1][x]" is the field a, the
+// field b, the index 1 and the key x. Field names are case insensitive, keys
+// are not. Every part between dots needs a field name, and brackets must be
+// closed with nothing after the last one.
+func tokenize(path string) ([]token, error) {
 	var tokens []token
 
-	for _, part := range parts {
-		part = strings.Trim(part, " \t\n\r")
-
+	for _, part := range split(path) {
 		name, keys, ok := brackets(part)
-		if !ok {
-			name, keys = part, nil
+
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("%w %q: malformed brackets in %q", ErrInvalidPath, path, part)
+		case name == "":
+			return nil, fmt.Errorf("%w %q: missing field name", ErrInvalidPath, path)
+		case strings.ContainsAny(name, "[]"):
+			return nil, fmt.Errorf("%w %q: malformed brackets in %q", ErrInvalidPath, path, part)
 		}
 
 		tokens = append(tokens, token{name: strings.ToLower(name)})
@@ -125,7 +143,7 @@ func tokenize(parts []string) []token {
 		}
 	}
 
-	return tokens
+	return tokens, nil
 }
 
 // brackets splits "a[1][x]" into a and [1 x]. Brackets in quotes don't count;
@@ -196,6 +214,10 @@ func walk(v reflect.Value, tokens []token, mode mode, value any, hooks []ParserH
 		return nil, nil
 	}
 
+	if v.Kind() == reflect.Interface {
+		return walkInterface(v, tokens, mode, value, hooks)
+	}
+
 	v, ok, err := deref(v, mode)
 	if err != nil || !ok {
 		return nil, err
@@ -222,8 +244,36 @@ func walk(v reflect.Value, tokens []token, mode mode, value any, hooks []ParserH
 	case reflect.Map:
 		return walkMap(v, tk.name, rest, mode, value, hooks)
 	default:
-		return nil, ErrNotMap
+		return nil, ErrNotIndexable
 	}
+}
+
+// walkInterface walks into the value of the interface v. The value isn't
+// addressable: set and create change a copy and put it back. A nil interface
+// has no type to create a value of: get and exists find nothing in it.
+func walkInterface(v reflect.Value, tokens []token, mode mode, value any, hooks []ParserHook) (any, error) {
+	if v.IsNil() {
+		if mode == get || mode == exists {
+			return nil, nil
+		}
+
+		return nil, fmt.Errorf("can't walk into a nil %v", v.Type())
+	}
+
+	e := v.Elem()
+	tmp := reflect.New(e.Type()).Elem()
+	tmp.Set(e)
+
+	val, err := walk(tmp, tokens, mode, value, hooks)
+	if err != nil {
+		return nil, err
+	}
+
+	if mode == set || mode == create {
+		v.Set(tmp)
+	}
+
+	return val, nil
 }
 
 // deref follows the pointers in v. A nil pointer gets a new value: get uses it
@@ -289,44 +339,121 @@ func finish(v reflect.Value, mode mode, value any, hooks []ParserHook) (any, err
 	return v.Interface(), nil
 }
 
+// walkField walks into the exported field called name, case ignored. Fields
+// promoted from embedded structs are found too: as in Go, a field hides the
+// fields of the same name deeper down, and a name that matches more than one
+// exported field at the same depth is an error.
 func walkField(v reflect.Value, name string, rest []token, mode mode, value any, hooks []ParserHook) (any, error) {
 	if v.Kind() != reflect.Struct {
 		return nil, errors.New("field isn't a struct")
 	}
 
-	t := v.Type()
+	index, err := findField(v.Type(), name)
+	if err != nil {
+		return nil, err
+	}
 
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	v = v.Field(index[0])
 
-		if strings.ToLower(field.Name) != name {
-			continue
+	// follow the embedded structs to a promoted field
+	for _, i := range index[1:] {
+		var ok bool
+
+		v, ok, err = deref(v, mode)
+		if err != nil || !ok {
+			return nil, err
 		}
 
-		if !field.IsExported() {
-			return nil, fmt.Errorf("field %v is not exported", name)
+		v = v.Field(i)
+	}
+
+	return walk(v, rest, mode, value, hooks)
+}
+
+// embeddedStruct is a struct, embedded in another one, that is searched for
+// promoted fields: index and path lead to it from the outer struct.
+type embeddedStruct struct {
+	t     reflect.Type
+	index []int
+	path  string
+}
+
+// findField returns the index sequence, for FieldByIndex, of the exported
+// field called name in t or, breadth first, in the structs embedded in t.
+func findField(t reflect.Type, name string) ([]int, error) {
+	level := []embeddedStruct{{t: t}}
+	visited := map[reflect.Type]bool{t: true}
+	unexported := false
+
+	for len(level) > 0 {
+		var (
+			next    []embeddedStruct
+			matches []embeddedStruct
+		)
+
+		for _, s := range level {
+			for i := range s.t.NumField() {
+				f := s.t.Field(i)
+				index := append(slices.Clone(s.index), i)
+				path := s.path + f.Name
+
+				if strings.ToLower(f.Name) == name {
+					if f.IsExported() {
+						matches = append(matches, embeddedStruct{index: index, path: path})
+					} else if len(s.index) == 0 {
+						unexported = true
+					}
+				}
+
+				if !f.Anonymous {
+					continue
+				}
+
+				ft := f.Type
+				if ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+
+				// an embedded pointer may lead back to a struct already searched
+				if ft.Kind() == reflect.Struct && !visited[ft] {
+					visited[ft] = true
+					next = append(next, embeddedStruct{t: ft, index: index, path: path + "."})
+				}
+			}
 		}
 
-		return walk(v.Field(i), rest, mode, value, hooks)
+		switch len(matches) {
+		case 0:
+			level = next
+		case 1:
+			return matches[0].index, nil
+		default:
+			return nil, fmt.Errorf("field %v matches more than one field: %v and %v", name, matches[0].path, matches[1].path)
+		}
+	}
+
+	if unexported {
+		return nil, fmt.Errorf("field %v is not exported", name)
 	}
 
 	return nil, &NotFoundError{name}
 }
 
 // parseIndex parses the index of a slice or array of length l: an empty index
-// is the one after the last element.
+// is the one after the last element. An index has only digits and is at most
+// MaxIndex.
 func parseIndex(key string, l int) (int, error) {
 	if key == "" {
 		return l, nil
 	}
 
-	idx, err := strconv.Atoi(key)
-	if err != nil {
-		return 0, ErrNotMap
+	if strings.Trim(key, "0123456789") != "" {
+		return 0, fmt.Errorf("%w %q", ErrInvalidIndex, key)
 	}
 
-	if idx < 0 {
-		return 0, fmt.Errorf("invalid index %v", idx)
+	idx, err := strconv.Atoi(key)
+	if err != nil || idx > MaxIndex {
+		return 0, fmt.Errorf("%w %q: larger than %v", ErrInvalidIndex, key, MaxIndex)
 	}
 
 	return idx, nil
@@ -625,7 +752,8 @@ func canConvert(f reflect.Value, t reflect.Type) bool {
 	return f.CanConvert(t)
 }
 
-// split splits a path at the dots that aren't in brackets or quotes. A quote
+// split splits a path at the dots that aren't in brackets or quotes; empty
+// parts are kept, so that tokenize can report them. A quote
 // only starts at the beginning of a part or of a key in brackets and ends
 // with the same quote character, so a key can contain other quotes.
 func split(path string) []string {
@@ -649,19 +777,14 @@ func split(path string) []string {
 				depth--
 			}
 		case r == '.' && depth == 0:
-			if i > start {
-				parts = append(parts, path[start:i])
-			}
-
+			parts = append(parts, path[start:i])
 			start = i + 1
 		}
 
 		prev = r
 	}
 
-	if start < len(path) {
-		parts = append(parts, path[start:])
-	}
+	parts = append(parts, path[start:])
 
 	return slice_utils.Convert(parts, func(val string) string {
 		return strings.Trim(val, "\"'` \t\n\r")

@@ -1,28 +1,59 @@
 #!/usr/bin/env bash
-# Build everything (including any examples) and run all tests with coverage.
+# Build everything (including the examples) and run all tests with coverage.
+#
+# Usage: tests.sh [-q]
+#   -q, --quiet  don't print the test output as plain text, only the summary
+#                of gotestfmt
 set -euo pipefail
 cd "$(dirname "$0")"
 
-log=$(mktemp "${TMPDIR:-/tmp}/gotest.XXXXXX")
+quiet=false
+for arg in "$@"; do
+	case "$arg" in
+	-q | --quiet) quiet=true ;;
+	-h | --help)
+		sed -n '2,6s/^# \{0,1\}//p' "$0"
+		exit 0
+		;;
+	*)
+		echo "unknown option: $arg (see $0 --help)" >&2
+		exit 2
+		;;
+	esac
+done
 
-# examples are programs without tests and mocks are generated: make sure
-# everything still compiles, but do not test or measure them
+# report the result at the end, also when a step fails and set -e stops the script
+finish() {
+	local status=$?
+	if [ "$status" -eq 0 ]; then
+		printf '\n\033[32mSUCCESS: build, vet and tests passed\033[0m\n'
+	else
+		printf '\n\033[31mFAIL: exit status %d\033[0m\n' "$status"
+	fi
+}
+trap finish EXIT
+
+# the examples are programs without tests, make sure they still compile
 go build ./...
 go vet ./...
 
-# a failing test must fail the script, not only the formatter at the end of the pipe
-if command -v gotestfmt >/dev/null; then
-  fmt=gotestfmt
-else
-  fmt=cat
-fi
-# shellcheck disable=SC2046 # the package list must expand into arguments
-go test -race -json -coverprofile=coverage.txt -covermode atomic -v \
-  $(go list ./... | grep -Ev '/(examples|mock|node_modules)(/|$)' || true) 2>&1 | tee "$log" | $fmt
-echo "test log: $log"
+run_tests() {
+	go test -race -json -coverprofile=coverage.txt -v $(go list ./... | grep -Ev '/(mock|examples|node_modules)(/|$)' || true) 2>&1
+}
 
-# generated mock files do not count towards the coverage
-grep -v 'mock\.go:' coverage.txt > coverage.tmp || true
-mv coverage.tmp coverage.txt
+if $quiet; then
+	run_tests | go tool gotestfmt
+else
+	# the test output as plain text (as go test -v prints it, from the JSON
+	# events; other lines, such as build errors, as they are), then the
+	# summary of gotestfmt. fd 4 is the script's stdout.
+	plain='. as $line | try (fromjson | if .Action == "output" then .Output else empty end) catch ($line + "\n")'
+	{
+		{ run_tests | tee /dev/fd/3 | go tool gotestfmt >&4; } 3>&1 | jq -Rrj --unbuffered "$plain"
+	} 4>&1
+fi
+
+# generated mocks are not part of the coverage
+grep -v '_mock\.go:' coverage.txt > coverage.tmp && mv coverage.tmp coverage.txt
 
 go tool cover -func=coverage.txt

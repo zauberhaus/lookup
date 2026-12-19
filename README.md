@@ -4,14 +4,15 @@
 
 ## Features
 
-*   **Get**: Retrieve values from deeply nested structures.
-*   **Set**: Update values in nested structures using a path string.
+*   **Get**: Retrieve values from deeply nested structures without changing them.
+*   **Set**: Update values in nested structures using a path string; strings are parsed into the field's type.
 *   **Exists**: Check if a specific path is populated (not nil).
 *   **Create**: Traverse a path, initializing nil maps, slices, or pointers along the way.
-*   **Flexible Syntax**: Supports dot notation for fields and bracket notation for indexes/keys.
+*   **Flexible Syntax**: Dot notation for fields, including fields promoted from embedded structs and values inside interfaces, and bracket notation for indexes and keys.
 *   **Nested Containers**: Chains indexes and keys through slices, arrays and maps of any depth, such as `Groups["admins"][0]` or `Matrix[1][2]`.
 *   **Flatten**: Get all values of a struct by path, so that `Set` can restore them.
 *   **Marshal/Unmarshal**: Convert a struct to a map of paths and values and back, with the `values` package.
+*   **DeepCopy**: Copy a value with everything it points to, keeping shared values shared and handling cycles.
 *   **Type Conversion**: Convert strings to Go types including complex structures.
 
 ## Installation
@@ -118,16 +119,17 @@ missing value; `Exists` returns `false`.
 
 ### Create
 
-`Create` ensures that the path exists, initializing nil pointers, maps, or slices with default values if necessary.
+`Create` ensures that the path exists, initializing nil pointers, maps, or
+slices with default values if necessary, and returns the value at its end.
 
 ```go
 user := &User{}
 
-// Initializes the Address pointer if it is nil
-_, err := lookup.Create(user, "Address")
+// Initializes the Address pointer: address is &Address{}
+address, err := lookup.Create(user, "Address")
 
-// Initializes the Meta map if nil and sets the key
-_, err = lookup.Set(user, "Meta[\"login_count\"]", 1)
+// Grows the slice to three elements
+_, err = lookup.Create(user, "Tags[2]")
 ```
 
 ### Flatten
@@ -145,7 +147,8 @@ for path, value := range values {
 }
 ```
 
-*   Field names are lower case. `SkipField` leaves out fields, such as
+*   Field names are lower case. Embedded structs are flattened under their
+    type name, such as `base.id`. `SkipField` leaves out fields, such as
     fields with a certain tag.
 *   Text unmarshalers, like `time.Time` or `net.IP`, and the values of
     interfaces are set as a whole.
@@ -224,10 +227,61 @@ err = values.Unmarshal(m, &restored)
 
 ### Path Syntax
 
-*   **Struct Fields**: `Field.SubField` (e.g., `User.Address.City`). Field names are case insensitive.
-*   **Arrays/Slices**: `List[index]` (e.g., `Tags[0]`). An empty index, `Tags[]`, is the position after the last element. Arrays can't grow, so setting an index past their end is an error.
-*   **Maps**: `Map["key"]` (e.g., `Meta["version"]`). Keys are case sensitive. Quotes are optional; double quotes, single quotes or backticks let a key contain brackets (e.g., `Meta['x]y']`). A quote only starts at the beginning of a key and ends with the same character, so keys can contain other quotes (e.g., `Meta[it's]`, `Meta['say "hi"']`). Dots in keys need no quotes (e.g., `Meta[a.b]`). Keys of other types are parsed into the map's key type (e.g., `Counts[7]` for a `map[int]string`).
-*   **Chains**: indexes and keys can follow each other (e.g., `Deep["a"][1]["b"].Name`).
+A path is a chain of field names separated by dots, each followed by any
+number of indexes or keys in brackets, such as `Deep["a"][1]["b"].Name`.
+
+*   **Struct fields**: `User.Address.City`. Field names are case
+    insensitive. A name that matches more than one exported field, such as
+    `Name` and `NAME`, is an error.
+*   **Embedded structs**: their fields are promoted as in Go, so `ID` finds
+    `User.Base.ID`; `Base.ID` works too. A field hides fields of the same
+    name in deeper embedded structs, and a name found in two embedded structs
+    at the same depth is an error. A nil embedded pointer is created like any
+    other pointer, except a pointer to an unexported type, which can't be set
+    by reflection.
+*   **Interfaces**: a path continues into the value of an interface, such as
+    `Extra.City` or `Extra["key"]`. A nil interface has nothing to get, and
+    setting a value below it is an error, as it has no type to create.
+*   **Slices and arrays**: `Tags[0]`. An index has only digits and is at most
+    `lookup.MaxIndex` (10,000,000). An empty index, `Tags[]`, is the position
+    after the last element. Arrays can't grow, so setting an index past their
+    end is an error.
+*   **Maps**: `Meta["version"]`. Keys are case sensitive and quotes are
+    optional. Double quotes, single quotes or backticks let a key contain
+    brackets, such as `Meta['x]y']`. A quote only starts at the beginning of
+    a key and ends with the same character, so keys can contain other quotes:
+    `Meta[it's]`, `Meta['say "hi"']`. Dots in keys need no quotes:
+    `Meta[a.b]`. Keys of other types are parsed into the map's key type, such
+    as `Counts[7]` for a `map[int]string`.
+
+An empty path does nothing.
+
+### Errors
+
+| Error | Returned for |
+|---|---|
+| `ErrInvalidPath` | an empty field name (`a..b`, `.a`, `a.`, `[0]`) or malformed brackets (`a[0`, `a[0]x`) |
+| `ErrInvalidIndex` | an index that isn't a number from 0 to `MaxIndex` (`a[x]`, `a[-1]`, `a[+1]`) |
+| `ErrNotIndexable` | an index or key on a value that isn't a slice, array or map |
+| `*NotFoundError` | a field name the struct doesn't have |
+
+All of them work with `errors.Is` or `errors.As`.
+
+### DeepCopy
+
+`DeepCopy` returns a copy of a value and everything it points to, as a
+`reflect.Value`. It also takes a `reflect.Value`.
+
+```go
+c := lookup.DeepCopy(user).Interface().(*User)
+```
+
+*   Pointers, maps and slices reached more than once are copied once, so
+    values shared in the original are shared in the copy, and cycles end.
+*   Unexported fields can't be set by reflection: they are copied as they are
+    and share their contents with the original. The exported fields of an
+    embedded unexported struct are copied.
+*   Channels and functions are returned as they are.
 
 ### Type Conversion
 
@@ -249,16 +303,20 @@ val, err = lookup.Parse("a=1,b=2", reflect.TypeOf(map[string]int{}))
 
 ### Custom Parsing
 
-Register custom parsers for specific types.
+Register custom parsers for specific types. `Parse`, `Set` and
+`values.Unmarshal` take hooks, which also parse elements of slices and maps
+and are the way to set an interface field from a string.
 
 ```go
 type MyType struct {
 	Data string
 }
 
-hook := lookup.NewParserHook(reflect.TypeOf(MyType{}), func(input string) (any, error) {
+hook := lookup.NewParserHookFor[MyType](func(input string) (any, error) {
 	return MyType{Data: input}, nil
 })
 
-val, err := lookup.Parse("some data", reflect.TypeOf(MyType{}), hook)
+val, err := lookup.Parse("some data", reflect.TypeFor[MyType](), hook)
+
+_, err = lookup.Set(obj, "Value", "some data", hook)
 ```
